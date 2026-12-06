@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         FB Cleaner (Mobile)
-// @version      64
+// @version      65
 // @namespace    https://github.com/therealgulltop/fb-cleaner
 // @description  Collapses Facebook ads, suggestions and Reels on the mobile layout, on screen only.
 // @updateURL    https://raw.githubusercontent.com/therealgulltop/fb-cleaner/main/fb-cleaner-mobile.user.js
@@ -17,12 +17,12 @@
 // Tap the FB Cleaner logo (bottom-right) for settings; they're remembered in this browser.
 (() => {
   if (document.documentElement.dataset.fbmcRunning) return; // another copy of this script is already running
-  document.documentElement.dataset.fbmcRunning = '64';
+  document.documentElement.dataset.fbmcRunning = '65';
   // ---- stale-copy check: a browser can keep running the old copy after an update until the tab is closed, so compare with GitHub ----
   const checkLatest = () => {
     if (typeof GM_xmlhttpRequest !== 'function') return;
     if (!document.querySelector('[data-mcomponent]')) return; // only check on this script's own layout, so the other script's copy doesn't nag here
-    const VER = 64, KEY = 'fbc-latest-fb-cleaner-mobile.user.js';
+    const VER = 65, KEY = 'fbc-latest-fb-cleaner-mobile.user.js';
     const tell = latest => {
       if (!(latest > VER) || document.querySelector('.fbc-stale')) return;
       try { if (localStorage.getItem(KEY + '-dismissed') === String(latest)) return; } catch (e) {}
@@ -339,7 +339,27 @@
   // ---- counter ----
   const box = document.createElement('div');
   box.style.cssText = 'position:fixed;right:56px;bottom:8px;min-height:36px;box-sizing:border-box;display:flex;align-items:center;max-width:calc(100vw - 68px);z-index:9999;padding:4px 10px;border-radius:8px;background:rgba(36,37,38,.6);-webkit-backdrop-filter:blur(14px) saturate(160%);backdrop-filter:blur(14px) saturate(160%);border:1px solid rgba(255,255,255,.14);color:#fff;font:12px/1.4 system-ui,sans-serif;cursor:grab;user-select:none';
+  // ---- lifetime totals for this browser (the menu's Stats tab): this tab's new counts are added to the saved totals every few seconds ----
+  let showLife = () => {}; // set once the menu is built
+  const LIFE_KEY = 'fbc-life-mobile';
+  const readLife = () => { let l = null; try { l = JSON.parse(localStorage.getItem(LIFE_KEY) || 'null'); } catch (e) {} return Object.assign({ since: Date.now(), seen: 0, plain: 0 }, l, { hidden: Object.assign({ ads: 0, suggestions: 0, strangers: 0, ai: 0, reels: 0 }, l && l.hidden) }); };
+  let life = readLife(), lifeSent = { posts: 0, ads: 0, sugg: 0, strangers: 0, ai: 0, reels: 0, plained: 0 }, lifeAt = 0;
+  const saveLife = () => {
+    const now = { posts, ads, sugg, strangers, ai, reels, plained };
+    if (Date.now() - lifeAt < 3000 || !Object.keys(now).some(k => now[k] !== lifeSent[k])) return;
+    lifeAt = Date.now();
+    life = readLife(); // another tab may have added to it
+    life.seen += now.posts - lifeSent.posts; life.plain += now.plained - lifeSent.plained;
+    life.hidden.ads += now.ads - lifeSent.ads; life.hidden.suggestions += now.sugg - lifeSent.sugg; life.hidden.strangers += now.strangers - lifeSent.strangers; life.hidden.ai += now.ai - lifeSent.ai; life.hidden.reels += now.reels - lifeSent.reels;
+    lifeSent = now;
+    try { localStorage.setItem(LIFE_KEY, JSON.stringify(life)); } catch (e) {}
+    showLife();
+  };
+  const statRows = (rows, n, total, plainN) => `<div style="display:grid;grid-template-columns:1fr auto;gap:1px 14px;font-variant-numeric:tabular-nums">${rows.map(([k, v]) => `<span>${k}</span><span style="text-align:right">${v.toLocaleString()}</span>`).join('')}</div>`
+    + `<div style="display:flex;justify-content:space-between;gap:14px;border-top:1px solid #3e4042;margin-top:4px;padding-top:4px;font-variant-numeric:tabular-nums"><span>Hidden ${n.toLocaleString()} of ${total.toLocaleString()} posts</span><span>${total ? Math.round(100 * n / total) : 0}%</span></div>`
+    + `<div style="color:#b0b3b8;font-variant-numeric:tabular-nums">Backgrounds removed ${plainN.toLocaleString()}</div>`;
   const show = () => {
+    saveLife();
     if (!box.isConnected) document.body.appendChild(box);
     const n = ads + sugg + strangers + ai + reels;
     const pct = `${posts ? Math.round(100 * n / posts) : 0}%`;
@@ -349,10 +369,7 @@
       const html = rows.map(([k, v]) => `<span>${k}</span><span>${v}</span>`).join('');
       if (stats.dataset.v !== html + n + posts + plained) {
         stats.dataset.v = html + n + posts + plained;
-        stats.innerHTML = `<div style="display:grid;grid-template-columns:1fr auto;gap:1px 14px;font-variant-numeric:tabular-nums">${html}</div>`
-          + `<div style="display:flex;justify-content:space-between;gap:14px;border-top:1px solid #3e4042;margin-top:4px;padding-top:4px;font-variant-numeric:tabular-nums"><span>Hidden ${n} of ${posts} posts</span><span>${pct}</span></div>`
-          + `<div style="color:#b0b3b8;font-variant-numeric:tabular-nums">Backgrounds removed ${plained}</div>`;
-        stats.querySelectorAll('div > span:nth-child(even)').forEach(s => { s.style.textAlign = 'right'; });
+        stats.innerHTML = statRows(rows, n, posts, plained);
       }
       // above the counter, right edges lined up, kept on screen
       const b = box.getBoundingClientRect(), w = stats.offsetWidth;
@@ -394,7 +411,7 @@
   panel.style.cssText = 'position:fixed;right:12px;bottom:52px;z-index:10000;box-sizing:border-box;max-width:calc(100vw - 24px);padding:8px 12px;border-radius:10px;background:rgba(36,37,38,.6);-webkit-backdrop-filter:blur(14px) saturate(160%);backdrop-filter:blur(14px) saturate(160%);border:1px solid rgba(255,255,255,.14);color:#e4e6eb;font:400 12px/1.6 system-ui,sans-serif;box-shadow:0 2px 12px rgba(0,0,0,.6);display:none';
   const head = document.createElement('div');
   head.style.cssText = 'display:flex;align-items:center;gap:6px;padding:0 0 6px;margin-bottom:4px;border-bottom:1px solid #3e4042;font:400 14px/1.2 system-ui,sans-serif';
-  head.innerHTML = '<span style="flex:none;width:20px;height:20px">' + LOGO + '</span><a href="https://blog.throbs.net/fb-cleaner/" target="_blank" rel="noopener" title="About FB Cleaner" style="color:inherit;text-decoration:none">FB Cleaner</a><span style="font-weight:400;font-size:9px;color:#7c7f84;margin-left:auto;align-self:flex-start">Mobile v64</span>';
+  head.innerHTML = '<span style="flex:none;width:20px;height:20px">' + LOGO + '</span><a href="https://blog.throbs.net/fb-cleaner/" target="_blank" rel="noopener" title="About FB Cleaner" style="color:inherit;text-decoration:none">FB Cleaner</a><span style="font-weight:400;font-size:9px;color:#7c7f84;margin-left:auto;align-self:flex-start">Mobile v65</span>';
   const about = head.querySelector('a'); // the name links to FB Cleaner's page
   about.addEventListener('mouseenter', () => { about.style.textDecoration = 'underline'; });
   about.addEventListener('mouseleave', () => { about.style.textDecoration = 'none'; });
@@ -446,6 +463,27 @@
   let taps = [];
   head.lastElementChild.addEventListener('click', () => { const now = Date.now(); taps = taps.filter(t => now - t < 2000).concat(now); if (taps.length >= 5) { taps = []; toggleDev(); } });
   syncDev(true);
+  // ---- the menu's two tabs: Settings (the options above) and Stats (lifetime totals in this browser) ----
+  const setPane = document.createElement('div'), lifePane = document.createElement('div'), tabs = document.createElement('div');
+  [...panel.children].forEach(k => { if (k !== head) setPane.appendChild(k); });
+  lifePane.style.cssText = 'display:none;min-width:230px;font:12px/1.5 system-ui,sans-serif;color:#fff;padding-top:2px';
+  tabs.style.cssText = 'display:flex;gap:14px;margin:-2px 0 4px;font:12px/1.8 system-ui,sans-serif';
+  tabs.innerHTML = '<span role="tab">Settings</span><span role="tab">Stats</span>';
+  const pickTab = (i, init) => {
+    [...tabs.children].forEach((s, j) => { s.style.cssText = 'cursor:pointer;padding:0 1px;border-bottom:2px solid ' + (i === j ? '#e0245e' : 'transparent') + ';color:' + (i === j ? '#e4e6eb' : '#9a9da2'); });
+    setPane.style.display = i ? 'none' : ''; lifePane.style.display = i ? 'block' : 'none';
+    showLife(); if (!init) place(); // place() isn't defined yet on the first call
+  };
+  [...tabs.children].forEach((s, i) => s.addEventListener('click', e => { e.stopPropagation(); pickTab(i); }));
+  panel.append(tabs, setPane, lifePane);
+  showLife = () => {
+    if (lifePane.style.display !== 'block') return;
+    const h = life.hidden, n = h.ads + h.suggestions + h.strangers + h.ai + h.reels;
+    const html = statRows([['Ads', h.ads], ['Suggestions', h.suggestions], ['Not someone you follow', h.strangers], ['AI content', h.ai], ['Reels', h.reels]], n, life.seen, life.plain)
+      + '<div style="color:#9a9da2;font-size:11px;margin-top:2px">In this browser since ' + new Date(life.since).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }) + '</div>';
+    if (lifePane.dataset.v !== html) { lifePane.dataset.v = html; lifePane.innerHTML = html; }
+  };
+  pickTab(0, true);
   gear.addEventListener('click', e => { e.stopPropagation(); if (moved) { moved = false; return; } panel.style.display = panel.style.display === 'none' ? 'block' : 'none'; if (panel.style.display === 'block') toggleStats(false); show(); place(); });
   // ---- drag the button and counter (together) out of the way; the spot is remembered in this browser ----
   const POS = 'fbc-pos-mobile';
