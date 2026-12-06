@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         FB Cleaner (Desktop)
-// @version      50
+// @version      51
 // @namespace    https://github.com/therealgulltop/fb-cleaner
 // @description  Hides Facebook ads, Follow/Join suggestions, suggestion blocks and the Reels tray on the desktop site.
 // @updateURL    https://raw.githubusercontent.com/therealgulltop/fb-cleaner/main/fb-cleaner-desktop.user.js
@@ -9,6 +9,7 @@
 // @run-at       document-idle
 // @grant        GM_xmlhttpRequest
 // @connect      raw.githubusercontent.com
+// @connect      blog.throbs.net
 // ==/UserScript==
 // For Facebook's DESKTOP layout (does nothing on the mobile layout).
 // Ads and Follow/Join posts are hidden with Facebook's own hide button.  Suggestion blocks, the Reels tray and
@@ -16,20 +17,22 @@
 // Click the FB Cleaner logo (bottom-left) for settings; they're remembered in this browser.
 (() => {
   if (document.documentElement.dataset.fbcdRunning) return; // another copy of this script is already running
-  document.documentElement.dataset.fbcdRunning = '50';
+  document.documentElement.dataset.fbcdRunning = '51';
   // ---- stale-copy check: a browser can keep running the old copy after an update until the tab is closed, so compare with GitHub ----
   const checkLatest = () => {
     if (typeof GM_xmlhttpRequest !== 'function') return;
     if (document.querySelector('[data-mcomponent]')) return; // only check on this script's own layout, so the other script's copy doesn't nag here
-    const VER = 50, KEY = 'fbc-latest-fb-cleaner-desktop.user.js';
+    const VER = 51, KEY = 'fbc-latest-fb-cleaner-desktop.user.js';
     const tell = latest => {
       if (!(latest > VER) || document.querySelector('.fbc-stale')) return;
       try { if (localStorage.getItem(KEY + '-dismissed') === String(latest)) return; } catch (e) {}
       const b = document.createElement('div');
       b.className = 'fbc-stale';
       b.style.cssText = 'position:fixed;left:12px;right:12px;top:12px;z-index:10001;max-width:560px;margin:0 auto;padding:12px 14px;border-radius:10px;background:#242526;color:#e4e6eb;font:14px/1.4 system-ui,sans-serif;box-shadow:0 2px 12px rgba(0,0,0,.6);display:flex;gap:12px;align-items:center';
-      b.innerHTML = '<div style="flex:1"></div><span role="button" title="Dismiss" style="flex:none;cursor:pointer;color:#b0b3b8;font-size:18px;padding:0 4px">✕</span>';
-      b.firstChild.textContent = 'FB Cleaner (Desktop) v' + latest + ' is out, but this tab is running v' + VER + '.  Update it in Tampermonkey if it hasn’t already, then close this tab and reopen Facebook.';
+      // Update opens the script itself, which Tampermonkey turns into its update page
+      b.innerHTML = '<div style="flex:1"></div><a target="_blank" rel="noopener" style="flex:none;padding:6px 12px;border-radius:6px;background:#e0245e;color:#fff;font-weight:600;text-decoration:none">Update</a><span role="button" title="Dismiss" style="flex:none;cursor:pointer;color:#b0b3b8;font-size:18px;padding:0 4px">✕</span>';
+      b.children[1].href = 'https://raw.githubusercontent.com/therealgulltop/fb-cleaner/main/fb-cleaner-desktop.user.js?v=' + latest;
+      b.firstChild.textContent = 'FB Cleaner (Desktop) v' + latest + ' is out (this tab runs v' + VER + ').  Click Update, confirm in Tampermonkey, then close this tab and reopen Facebook.';
       b.lastChild.addEventListener('click', () => { b.remove(); try { localStorage.setItem(KEY + '-dismissed', String(latest)); } catch (e) {} });
       document.body.appendChild(b);
     };
@@ -65,7 +68,7 @@
   }, ms));
 
   // ---- settings (same names and storage as the mobile script) ----
-  const DEFAULTS = { friends: true, sidebar: true, widen: true, follow: true, join: true, reels: true, stories: true, slimnav: true, suggestions: true, errors: true, plain: true, debug: false };
+  const DEFAULTS = { friends: true, sidebar: true, widen: true, follow: true, join: true, reels: true, stories: true, slimnav: true, suggestions: true, errors: true, plain: true, share: true, debug: false };
   const load = () => { try { return Object.assign({}, DEFAULTS, JSON.parse(localStorage.getItem('fbmc-settings') || '{}')); } catch (e) { return Object.assign({}, DEFAULTS); } };
   const save = () => { try { localStorage.setItem('fbmc-settings', JSON.stringify(opt)); } catch (e) {} };
   const opt = load();
@@ -84,7 +87,7 @@
   const SUGG_BLOCK = /^(Your group suggestions|Suggested for you|People you may know|Suggested groups|Groups you might like|Pages you may like|Suggested pages)\b/i;
   const REELS = /^(Reels|Reels and short videos)$/i, STORIES = /^Stories$/i;
   const kept = new Set(), posts = new Set(), ads = new Set(), sugg = new Set();
-  let reels = 0, blocks = 0;
+  let reels = 0, blocks = 0, plained = 0; // plained: backgrounds removed
   const shown = el => { const s = getComputedStyle(el); return s.visibility !== 'hidden' && +s.opacity > 0 && parseFloat(s.fontSize) > 1 && s.color !== 'rgba(0, 0, 0, 0)'; };
   const textLines = (root, sep = '') => {
     const box = root.getBoundingClientRect(), bits = [];
@@ -127,7 +130,44 @@
   // ---- counter ----
   const box = document.createElement('div');
   box.style.cssText = 'position:fixed;left:56px;bottom:8px;min-height:36px;box-sizing:border-box;display:flex;align-items:center;z-index:9999;padding:4px 10px;border-radius:8px;background:rgba(36,37,38,.6);-webkit-backdrop-filter:blur(14px) saturate(160%);backdrop-filter:blur(14px) saturate(160%);border:1px solid rgba(255,255,255,.14);color:#fff;font:12px/1.4 system-ui,sans-serif;cursor:grab;user-select:none';
+  // ---- lifetime totals for this browser (the menu's Stats tab): this tab's new counts are added to the saved totals every few seconds ----
+  let showLife = () => {}; // set once the menu is built
+  const DAY = 864e5, LIFE_KEY = 'fbc-life-desktop';
+  const readLife = () => { let l = null; try { l = JSON.parse(localStorage.getItem(LIFE_KEY) || 'null'); } catch (e) {} return Object.assign({ since: Date.now(), seen: 0, plain: 0 }, l, { hidden: Object.assign({ ads: 0, suggestions: 0, reels: 0 }, l && l.hidden) }); };
+  let life = readLife(), lifeSent = { posts: 0, ads: 0, sugg: 0, reels: 0, plained: 0 }, lifeAt = 0;
+  const saveLife = () => {
+    const now = { posts: posts.size + blocks + reels, ads: ads.size, sugg: sugg.size + blocks, reels, plained }; // trays and suggestion blocks count as posts too
+    if (Date.now() - lifeAt < 3000 || !Object.keys(now).some(k => now[k] !== lifeSent[k])) return;
+    lifeAt = Date.now();
+    life = readLife(); // another tab may have added to it
+    life.seen += now.posts - lifeSent.posts; life.plain += now.plained - lifeSent.plained;
+    life.hidden.ads += now.ads - lifeSent.ads; life.hidden.suggestions += now.sugg - lifeSent.sugg; life.hidden.reels += now.reels - lifeSent.reels;
+    lifeSent = now;
+    try { localStorage.setItem(LIFE_KEY, JSON.stringify(life)); } catch (e) {}
+    showLife();
+    shareCounts();
+  };
+  // ---- anonymous counts for the totals on the FB Cleaner page: about once a day, only what was added since the last report ----
+  const TELE_KEY = 'fbc-tele-desktop';
+  const shareCounts = () => {
+    if (!opt.share || typeof GM_xmlhttpRequest !== 'function') return;
+    let s = null; try { s = JSON.parse(localStorage.getItem(TELE_KEY) || 'null'); } catch (e) {}
+    s = Object.assign({ at: 0, id: '', seen: 0, plain: 0 }, s, { hidden: Object.assign({}, s && s.hidden) });
+    if (Date.now() - s.at < DAY) return;
+    if (!s.id) s.id = [...crypto.getRandomValues(new Uint8Array(8))].map(b => b.toString(16).padStart(2, '0')).join(''); // random, tied to nothing
+    const d = { tool: 'fb-desktop', v: +document.documentElement.dataset.fbcdRunning, id: s.id, seen: Math.max(0, life.seen - s.seen), plain: Math.max(0, life.plain - s.plain), hidden: {} };
+    Object.keys(life.hidden).forEach(k => { d.hidden[k] = Math.max(0, life.hidden[k] - (s.hidden[k] || 0)); });
+    if (!d.seen) return;
+    const snap = { seen: life.seen, plain: life.plain, hidden: Object.assign({}, life.hidden) };
+    // mark it sent first so two tabs don't both report; a failure tries again in an hour
+    const put = o => { try { localStorage.setItem(TELE_KEY, JSON.stringify(o)); } catch (e) {} };
+    put(Object.assign({}, s, { at: Date.now() }));
+    const retry = () => put(Object.assign({}, s, { at: Date.now() - DAY + 36e5 }));
+    GM_xmlhttpRequest({ method: 'POST', url: 'https://blog.throbs.net/wp-json/cleaner/v1/hit', data: JSON.stringify(d), headers: { 'Content-Type': 'application/json' }, timeout: 20000, anonymous: true,
+      onload: r => { if (r.status >= 200 && r.status < 300) put(Object.assign({ id: s.id, at: Date.now() }, snap)); else retry(); }, onerror: retry, ontimeout: retry });
+  };
   const show = () => {
+    if (!document.querySelector('[data-mcomponent]')) saveLife(); // only on this script's own layout
     if (!box.isConnected) document.body.appendChild(box);
     const n = ads.size + sugg.size, p = posts.size;
     const s = `Ads ${ads.size} + Suggested ${sugg.size + blocks} + Reels ${reels} / Posts ${p} -- ${p ? Math.round(100 * n / p) : 0}%`;
@@ -212,7 +252,7 @@
     });
   };
 
-  const OPTIONS = [['friends', 'Open the Friends feed'], ['sidebar', 'Hide Sponsored ads in the right column'], ['widen', 'Widen the feed into that space', 'sidebar'], ['slimnav', 'Fit the left menu to its items'], ['follow', 'Hide Follow suggestions'], ['join', 'Hide Join (group) suggestions'], ['suggestions', 'Hide "Suggested for you" blocks'], ['reels', 'Hide Reels tray'], ['stories', 'Hide Stories tray'], ['errors', 'Hide "Something went wrong" tiles'], ['plain', 'Remove colored backgrounds from text posts'], ['debug', 'Debug labels']];
+  const OPTIONS = [['friends', 'Open the Friends feed'], ['sidebar', 'Hide Sponsored ads in the right column'], ['widen', 'Widen the feed into that space', 'sidebar'], ['slimnav', 'Fit the left menu to its items'], ['follow', 'Hide Follow suggestions'], ['join', 'Hide Join (group) suggestions'], ['suggestions', 'Hide "Suggested for you" blocks'], ['reels', 'Hide Reels tray'], ['stories', 'Hide Stories tray'], ['errors', 'Hide "Something went wrong" tiles'], ['plain', 'Remove colored backgrounds from text posts'], ['share', 'Share anonymous counts'], ['debug', 'Debug labels']];
   // ---- right column: hide its Sponsored ads; optionally drop the whole column and widen the feed into the space ----
   const OTHER_RAIL = /^(Contacts|Birthdays|Group chats|Community chats|Friend requests|Your Pages and profiles)$/;
   const bare = el => el.textContent.replace(/[\u200B-\u200D\u2060\uFEFF]/g, '').trim(); // Facebook pads labels with invisible characters
@@ -313,7 +353,7 @@
       p.textContent = words;
       p.style.cssText = 'color:' + palette().text + ';font:15px/1.34 system-ui,sans-serif;padding:4px 16px 12px;white-space:pre-wrap;overflow-wrap:anywhere';
       bg.dataset.fbcdPlain = '1'; bg.style.display = 'none';
-      bg.after(p);
+      bg.after(p); plained++;
     });
   };
 
@@ -327,7 +367,7 @@
   panel.style.cssText = 'position:fixed;left:12px;bottom:52px;z-index:10000;padding:8px 12px;border-radius:10px;background:rgba(36,37,38,.6);-webkit-backdrop-filter:blur(14px) saturate(160%);backdrop-filter:blur(14px) saturate(160%);border:1px solid rgba(255,255,255,.14);color:#e4e6eb;font:400 12px/1.6 system-ui,sans-serif;box-shadow:0 2px 12px rgba(0,0,0,.6);display:none';
   const head = document.createElement('div');
   head.style.cssText = 'display:flex;align-items:center;gap:6px;padding:0 0 6px;margin-bottom:4px;border-bottom:1px solid #3e4042;font:400 14px/1.2 system-ui,sans-serif';
-  head.innerHTML = '<span style="flex:none;width:20px;height:20px">' + LOGO + '</span><a href="https://blog.throbs.net/fb-cleaner/" target="_blank" rel="noopener" title="About FB Cleaner" style="color:inherit;text-decoration:none">FB Cleaner</a><span style="font-weight:400;font-size:9px;color:#7c7f84;margin-left:auto;align-self:flex-start">Desktop v50</span>';
+  head.innerHTML = '<span style="flex:none;width:20px;height:20px">' + LOGO + '</span><a href="https://blog.throbs.net/fb-cleaner/" target="_blank" rel="noopener" title="About FB Cleaner" style="color:inherit;text-decoration:none">FB Cleaner</a><span style="font-weight:400;font-size:9px;color:#7c7f84;margin-left:auto;align-self:flex-start">Desktop v51</span>';
   const about = head.querySelector('a'); // the name links to FB Cleaner's page
   about.addEventListener('mouseenter', () => { about.style.textDecoration = 'underline'; });
   about.addEventListener('mouseleave', () => { about.style.textDecoration = 'none'; });
@@ -357,6 +397,33 @@
   let taps = [];
   head.lastElementChild.addEventListener('click', () => { const now = Date.now(); taps = taps.filter(t => now - t < 2000).concat(now); if (taps.length >= 5) { taps = []; toggleDev(); } });
   syncDev(true);
+  const shareRow = document.createElement('div');
+  shareRow.style.cssText = 'padding-left:20px;max-width:300px;font:400 11px/1.5 system-ui,sans-serif;color:#9a9da2';
+  shareRow.textContent = 'Only how many posts were hidden, by type, plus a random install number.  No names, pages or post text.';
+  boxes.share.parentElement.after(shareRow);
+  // ---- the menu's two tabs: Settings (the options above) and Stats (lifetime totals in this browser) ----
+  const setPane = document.createElement('div'), lifePane = document.createElement('div'), tabs = document.createElement('div');
+  [...panel.children].forEach(k => { if (k !== head) setPane.appendChild(k); });
+  lifePane.style.cssText = 'display:none;min-width:230px;font:12px/1.5 system-ui,sans-serif;color:#fff;padding-top:2px';
+  tabs.style.cssText = 'display:flex;gap:14px;margin:-2px 0 4px;font:12px/1.8 system-ui,sans-serif';
+  tabs.innerHTML = '<span role="tab">Settings</span><span role="tab">Stats</span>';
+  const pickTab = (i, init) => {
+    [...tabs.children].forEach((s, j) => { s.style.cssText = 'cursor:pointer;padding:0 1px;border-bottom:2px solid ' + (i === j ? '#e0245e' : 'transparent') + ';color:' + (i === j ? '#e4e6eb' : '#9a9da2'); });
+    setPane.style.display = i ? 'none' : ''; lifePane.style.display = i ? 'block' : 'none';
+    showLife(); if (!init) place(); // place() isn't defined yet on the first call
+  };
+  [...tabs.children].forEach((s, i) => s.addEventListener('click', e => { e.stopPropagation(); pickTab(i); }));
+  panel.append(tabs, setPane, lifePane);
+  showLife = () => {
+    if (lifePane.style.display !== 'block') return;
+    const h = life.hidden, n = h.ads + h.suggestions + h.reels, total = life.seen;
+    const html = `<div style="display:grid;grid-template-columns:1fr auto;gap:1px 14px;font-variant-numeric:tabular-nums">${[['Ads', h.ads], ['Suggestions', h.suggestions], ['Reels', h.reels]].map(([k, v]) => `<span>${k}</span><span style="text-align:right">${v.toLocaleString()}</span>`).join('')}</div>`
+      + `<div style="display:flex;justify-content:space-between;gap:14px;border-top:1px solid #3e4042;margin-top:4px;padding-top:4px;font-variant-numeric:tabular-nums"><span>Hidden ${n.toLocaleString()} of ${total.toLocaleString()} posts</span><span>${total ? Math.round(100 * n / total) : 0}%</span></div>`
+      + `<div style="color:#b0b3b8;font-variant-numeric:tabular-nums">Backgrounds removed ${life.plain.toLocaleString()}</div>`
+      + '<div style="color:#9a9da2;font-size:11px;margin-top:2px">In this browser since ' + new Date(life.since).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }) + '</div>';
+    if (lifePane.dataset.v !== html) { lifePane.dataset.v = html; lifePane.innerHTML = html; }
+  };
+  pickTab(0, true);
   gear.addEventListener('click', e => { e.stopPropagation(); if (moved) { moved = false; return; } panel.style.display = panel.style.display === 'none' ? 'block' : 'none'; show(); place(); });
   // ---- drag the button and counter (together) out of the way; the spot is remembered in this browser ----
   const POS = 'fbc-pos-desktop';
