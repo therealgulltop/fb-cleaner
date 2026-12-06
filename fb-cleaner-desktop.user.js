@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name         FB Cleaner (Desktop)
-// @version      51
+// @version      52
 // @namespace    https://github.com/therealgulltop/fb-cleaner
 // @description  Hides Facebook ads, Follow/Join suggestions, suggestion blocks and the Reels tray on the desktop site.
 // @updateURL    https://raw.githubusercontent.com/therealgulltop/fb-cleaner/main/fb-cleaner-desktop.user.js
@@ -17,15 +17,15 @@
 // Click the FB Cleaner logo (bottom-left) for settings; they're remembered in this browser.
 (() => {
   if (document.documentElement.dataset.fbcdRunning) return; // another copy of this script is already running
-  document.documentElement.dataset.fbcdRunning = '51';
+  document.documentElement.dataset.fbcdRunning = '52';
   // ---- stale-copy check: a browser can keep running the old copy after an update until the tab is closed, so compare with GitHub ----
-  const checkLatest = () => {
-    if (typeof GM_xmlhttpRequest !== 'function') return;
-    if (document.querySelector('[data-mcomponent]')) return; // only check on this script's own layout, so the other script's copy doesn't nag here
-    const VER = 51, KEY = 'fbc-latest-fb-cleaner-desktop.user.js';
+  const checkLatest = (manual, done) => {
+    if (typeof GM_xmlhttpRequest !== 'function') { if (done) done(null); return; }
+    if (!manual && document.querySelector('[data-mcomponent]')) return; // only check on this script's own layout, so the other script's copy doesn't nag here
+    const VER = 52, KEY = 'fbc-latest-fb-cleaner-desktop.user.js';
     const tell = latest => {
       if (!(latest > VER) || document.querySelector('.fbc-stale')) return;
-      try { if (localStorage.getItem(KEY + '-dismissed') === String(latest)) return; } catch (e) {}
+      try { if (!manual && localStorage.getItem(KEY + '-dismissed') === String(latest)) return; } catch (e) {}
       const b = document.createElement('div');
       b.className = 'fbc-stale';
       b.style.cssText = 'position:fixed;left:12px;right:12px;top:12px;z-index:10001;max-width:560px;margin:0 auto;padding:12px 14px;border-radius:10px;background:#242526;color:#e4e6eb;font:14px/1.4 system-ui,sans-serif;box-shadow:0 2px 12px rgba(0,0,0,.6);display:flex;gap:12px;align-items:center';
@@ -38,12 +38,13 @@
     };
     let c = null;
     try { c = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch (e) {}
-    if (c && Date.now() - c.at < 5 * 60000) return tell(c.v);
-    GM_xmlhttpRequest({ method: 'GET', url: 'https://raw.githubusercontent.com/therealgulltop/fb-cleaner/main/fb-cleaner-desktop.user.js', onload: r => {
-      const m = /@version\s+(\d+)/.exec(r.responseText || ''); if (!m) return;
+    if (!manual && c && Date.now() - c.at < 5 * 60000) return tell(c.v);
+    GM_xmlhttpRequest({ method: 'GET', url: 'https://raw.githubusercontent.com/therealgulltop/fb-cleaner/main/fb-cleaner-desktop.user.js' + (manual ? '?_=' + Date.now() : ''), onload: r => {
+      const m = /@version\s+(\d+)/.exec(r.responseText || ''); if (!m) { if (done) done(null); return; }
       try { localStorage.setItem(KEY, JSON.stringify({ at: Date.now(), v: +m[1] })); } catch (e) {}
       tell(+m[1]);
-    } });
+      if (done) done(+m[1], VER);
+    }, onerror: () => { if (done) done(null); } });
   };
   // once shortly after loading, then every 10 minutes, since the update usually lands while the tab is already open
   setTimeout(checkLatest, 5000);
@@ -130,8 +131,7 @@
   // ---- counter ----
   const box = document.createElement('div');
   box.style.cssText = 'position:fixed;left:56px;bottom:8px;min-height:36px;box-sizing:border-box;display:flex;align-items:center;z-index:9999;padding:4px 10px;border-radius:8px;background:rgba(36,37,38,.6);-webkit-backdrop-filter:blur(14px) saturate(160%);backdrop-filter:blur(14px) saturate(160%);border:1px solid rgba(255,255,255,.14);color:#fff;font:12px/1.4 system-ui,sans-serif;cursor:grab;user-select:none';
-  // ---- lifetime totals for this browser (the menu's Stats tab): this tab's new counts are added to the saved totals every few seconds ----
-  let showLife = () => {}; // set once the menu is built
+  // ---- lifetime totals for this browser (the Total tab of the breakdown): this tab's new counts are added to the saved totals every few seconds ----
   const DAY = 864e5, LIFE_KEY = 'fbc-life-desktop';
   const readLife = () => { let l = null; try { l = JSON.parse(localStorage.getItem(LIFE_KEY) || 'null'); } catch (e) {} return Object.assign({ since: Date.now(), seen: 0, plain: 0 }, l, { hidden: Object.assign({ ads: 0, suggestions: 0, reels: 0 }, l && l.hidden) }); };
   let life = readLife(), lifeSent = { posts: 0, ads: 0, sugg: 0, reels: 0, plained: 0 }, lifeAt = 0;
@@ -144,7 +144,6 @@
     life.hidden.ads += now.ads - lifeSent.ads; life.hidden.suggestions += now.sugg - lifeSent.sugg; life.hidden.reels += now.reels - lifeSent.reels;
     lifeSent = now;
     try { localStorage.setItem(LIFE_KEY, JSON.stringify(life)); } catch (e) {}
-    showLife();
     shareCounts();
   };
   // ---- anonymous counts for the totals on the FB Cleaner page: about once a day, only what was added since the last report ----
@@ -169,10 +168,40 @@
   const show = () => {
     if (!document.querySelector('[data-mcomponent]')) saveLife(); // only on this script's own layout
     if (!box.isConnected) document.body.appendChild(box);
-    const n = ads.size + sugg.size, p = posts.size;
-    const s = `Ads ${ads.size} + Suggested ${sugg.size + blocks} + Reels ${reels} / Posts ${p} -- ${p ? Math.round(100 * n / p) : 0}%`;
-    if (box.textContent !== s) { box.textContent = s; place(); }
+    const S = [ads.size, sugg.size + blocks, reels], seen = posts.size + blocks + reels, n = S[0] + S[1] + S[2];
+    const pct = `${seen ? Math.round(100 * n / seen) : 0}%`;
+    if (box.textContent !== pct) { box.textContent = pct; place(); }
+    if (stats.style.display === 'block') {
+      // two tabs: this session (since the page loaded) and the total for this browser
+      const h = life.hidden, L = ['Ads', 'Suggestions', 'Reels'], vals = statTab ? [h.ads, h.suggestions, h.reels] : S;
+      const total = statTab ? life.seen : seen, hid = vals.reduce((a, b) => a + b, 0);
+      const tab = (i, text) => `<span role="tab" data-tab="${i}" style="cursor:pointer;padding:0 1px;border-bottom:2px solid ${statTab === i ? '#e0245e' : 'transparent'};color:${statTab === i ? '#e4e6eb' : '#9a9da2'}">${text}</span>`;
+      const html = `<div style="display:flex;gap:14px;margin:-2px 0 4px;line-height:1.8">${tab(0, 'This session')}${tab(1, 'Total')}</div>`
+        + `<div style="display:grid;grid-template-columns:1fr auto;gap:1px 14px;font-variant-numeric:tabular-nums">${L.map((k, i) => `<span>${k}</span><span style="text-align:right">${vals[i].toLocaleString()}</span>`).join('')}</div>`
+        + `<div style="display:flex;justify-content:space-between;gap:14px;border-top:1px solid #3e4042;margin-top:4px;padding-top:4px;font-variant-numeric:tabular-nums"><span>Hidden ${hid.toLocaleString()} of ${total.toLocaleString()} posts</span><span>${total ? Math.round(100 * hid / total) : 0}%</span></div>`
+        + `<div style="color:#b0b3b8;font-variant-numeric:tabular-nums">Backgrounds removed ${(statTab ? life.plain : plained).toLocaleString()}</div>`
+        + (statTab ? '<div style="color:#9a9da2;font-size:11px;margin-top:2px">In this browser since ' + new Date(life.since).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }) + '</div>' : '');
+      if (stats.dataset.v !== html) { stats.dataset.v = html; stats.innerHTML = html; }
+      // above the counter, left edges lined up, kept on screen
+      const b = box.getBoundingClientRect(), w = stats.offsetWidth;
+      stats.style.left = Math.max(4, Math.min(b.left, innerWidth - 4 - w)) + 'px';
+      stats.style.top = (b.top - stats.offsetHeight - 8 >= 4 ? b.top - stats.offsetHeight - 8 : b.bottom + 8) + 'px';
+    }
   };
+  // click the percentage for the breakdown (the menu is separate)
+  const stats = document.createElement('div');
+  stats.style.cssText = 'position:fixed;z-index:10000;display:none;box-sizing:border-box;min-width:230px;max-width:calc(100vw - 8px);padding:6px 10px;border-radius:8px;background:rgba(36,37,38,.6);-webkit-backdrop-filter:blur(14px) saturate(160%);backdrop-filter:blur(14px) saturate(160%);border:1px solid rgba(255,255,255,.14);color:#fff;font:12px/1.5 system-ui,sans-serif;box-shadow:0 2px 12px rgba(0,0,0,.6)';
+  let statTab = 0; // 0 = this session, 1 = total
+  stats.addEventListener('click', e => { const t = e.target.closest('[data-tab]'); if (!t) return; e.stopPropagation(); statTab = +t.dataset.tab; show(); });
+  const toggleStats = open => {
+    if (!stats.isConnected) document.body.appendChild(stats);
+    stats.style.display = (open === undefined ? stats.style.display !== 'block' : open) ? 'block' : 'none';
+    show();
+  };
+  box.addEventListener('click', e => { e.stopPropagation(); if (moved) { moved = false; return; } if (panel.style.display === 'block') { panel.style.display = 'none'; place(); } toggleStats(); });
+  // it closes on another click of the percentage, a click anywhere else, or scrolling the feed
+  addEventListener('pointerdown', e => { if (stats.style.display === 'block' && !stats.contains(e.target) && !box.contains(e.target)) toggleStats(false); }, true);
+  addEventListener('scroll', () => { if (stats.style.display === 'block') toggleStats(false); }, { passive: true });
 
   // ---- debug labels ----
   const st = document.createElement('style');
@@ -367,7 +396,7 @@
   panel.style.cssText = 'position:fixed;left:12px;bottom:52px;z-index:10000;padding:8px 12px;border-radius:10px;background:rgba(36,37,38,.6);-webkit-backdrop-filter:blur(14px) saturate(160%);backdrop-filter:blur(14px) saturate(160%);border:1px solid rgba(255,255,255,.14);color:#e4e6eb;font:400 12px/1.6 system-ui,sans-serif;box-shadow:0 2px 12px rgba(0,0,0,.6);display:none';
   const head = document.createElement('div');
   head.style.cssText = 'display:flex;align-items:center;gap:6px;padding:0 0 6px;margin-bottom:4px;border-bottom:1px solid #3e4042;font:400 14px/1.2 system-ui,sans-serif';
-  head.innerHTML = '<span style="flex:none;width:20px;height:20px">' + LOGO + '</span><a href="https://blog.throbs.net/fb-cleaner/" target="_blank" rel="noopener" title="About FB Cleaner" style="color:inherit;text-decoration:none">FB Cleaner</a><span style="font-weight:400;font-size:9px;color:#7c7f84;margin-left:auto;align-self:flex-start">Desktop v51</span>';
+  head.innerHTML = '<span style="flex:none;width:20px;height:20px">' + LOGO + '</span><a href="https://blog.throbs.net/fb-cleaner/" target="_blank" rel="noopener" title="About FB Cleaner" style="color:inherit;text-decoration:none">FB Cleaner</a><span role="button" title="Check for updates" style="font-weight:400;font-size:12px;color:#b0b3b8;margin-left:auto;cursor:pointer">Desktop v52</span>';
   const about = head.querySelector('a'); // the name links to FB Cleaner's page
   about.addEventListener('mouseenter', () => { about.style.textDecoration = 'underline'; });
   about.addEventListener('mouseleave', () => { about.style.textDecoration = 'none'; });
@@ -395,36 +424,17 @@
   const toggleDev = () => { try { localStorage.setItem('fbc-dev', dev() ? '0' : '1'); } catch (e) {} syncDev(); };
   addEventListener('keydown', e => { if (e.ctrlKey && e.altKey && /^d$/i.test(e.key)) { e.preventDefault(); if (e.fbcDev) syncDev(); else { e.fbcDev = 1; toggleDev(); } } });
   let taps = [];
-  head.lastElementChild.addEventListener('click', () => { const now = Date.now(); taps = taps.filter(t => now - t < 2000).concat(now); if (taps.length >= 5) { taps = []; toggleDev(); } });
+  // the version: one tap checks GitHub for a newer one now; five quick taps open the developer rows
+  const verEl = head.lastElementChild, verText = verEl.textContent;
+  let verBusy = false;
+  verEl.addEventListener('click', e => {
+    e.stopPropagation();
+    const now = Date.now(); taps = taps.filter(t => now - t < 2000).concat(now); if (taps.length >= 5) { taps = []; toggleDev(); }
+    if (verBusy) return; verBusy = true; verEl.textContent = 'Checking...';
+    checkLatest(true, (latest, ver) => { verEl.textContent = latest === null ? 'Check failed' : latest > ver ? 'v' + latest + ' is out' : 'Up to date'; setTimeout(() => { verEl.textContent = verText; verBusy = false; }, 3000); });
+  });
   syncDev(true);
-  const shareRow = document.createElement('div');
-  shareRow.style.cssText = 'padding-left:20px;max-width:300px;font:400 11px/1.5 system-ui,sans-serif;color:#9a9da2';
-  shareRow.textContent = 'Only how many posts were hidden, by type, plus a random install number.  No names, pages or post text.';
-  boxes.share.parentElement.after(shareRow);
-  // ---- the menu's two tabs: Settings (the options above) and Stats (lifetime totals in this browser) ----
-  const setPane = document.createElement('div'), lifePane = document.createElement('div'), tabs = document.createElement('div');
-  [...panel.children].forEach(k => { if (k !== head) setPane.appendChild(k); });
-  lifePane.style.cssText = 'display:none;min-width:230px;font:12px/1.5 system-ui,sans-serif;color:#fff;padding-top:2px';
-  tabs.style.cssText = 'display:flex;gap:14px;margin:-2px 0 4px;font:12px/1.8 system-ui,sans-serif';
-  tabs.innerHTML = '<span role="tab">Settings</span><span role="tab">Stats</span>';
-  const pickTab = (i, init) => {
-    [...tabs.children].forEach((s, j) => { s.style.cssText = 'cursor:pointer;padding:0 1px;border-bottom:2px solid ' + (i === j ? '#e0245e' : 'transparent') + ';color:' + (i === j ? '#e4e6eb' : '#9a9da2'); });
-    setPane.style.display = i ? 'none' : ''; lifePane.style.display = i ? 'block' : 'none';
-    showLife(); if (!init) place(); // place() isn't defined yet on the first call
-  };
-  [...tabs.children].forEach((s, i) => s.addEventListener('click', e => { e.stopPropagation(); pickTab(i); }));
-  panel.append(tabs, setPane, lifePane);
-  showLife = () => {
-    if (lifePane.style.display !== 'block') return;
-    const h = life.hidden, n = h.ads + h.suggestions + h.reels, total = life.seen;
-    const html = `<div style="display:grid;grid-template-columns:1fr auto;gap:1px 14px;font-variant-numeric:tabular-nums">${[['Ads', h.ads], ['Suggestions', h.suggestions], ['Reels', h.reels]].map(([k, v]) => `<span>${k}</span><span style="text-align:right">${v.toLocaleString()}</span>`).join('')}</div>`
-      + `<div style="display:flex;justify-content:space-between;gap:14px;border-top:1px solid #3e4042;margin-top:4px;padding-top:4px;font-variant-numeric:tabular-nums"><span>Hidden ${n.toLocaleString()} of ${total.toLocaleString()} posts</span><span>${total ? Math.round(100 * n / total) : 0}%</span></div>`
-      + `<div style="color:#b0b3b8;font-variant-numeric:tabular-nums">Backgrounds removed ${life.plain.toLocaleString()}</div>`
-      + '<div style="color:#9a9da2;font-size:11px;margin-top:2px">In this browser since ' + new Date(life.since).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }) + '</div>';
-    if (lifePane.dataset.v !== html) { lifePane.dataset.v = html; lifePane.innerHTML = html; }
-  };
-  pickTab(0, true);
-  gear.addEventListener('click', e => { e.stopPropagation(); if (moved) { moved = false; return; } panel.style.display = panel.style.display === 'none' ? 'block' : 'none'; show(); place(); });
+  gear.addEventListener('click', e => { e.stopPropagation(); if (moved) { moved = false; return; } panel.style.display = panel.style.display === 'none' ? 'block' : 'none'; if (panel.style.display === 'block') toggleStats(false); show(); place(); });
   // ---- drag the button and counter (together) out of the way; the spot is remembered in this browser ----
   const POS = 'fbc-pos-desktop';
   let pos = { x: 0, y: 0 }, moved = false, drag = null;
